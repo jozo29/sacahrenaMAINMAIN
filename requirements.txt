@@ -1,8 +1,11 @@
 fastapi
 uvicorn[standard]
 sqlalchemy
-bcrypt
-PyJWT
-httpx
+psycopg2-binary
 psycopg[binary]
 python-dotenv
+python-chess
+PyJWT
+python-multipart
+email-validator
+passlib[bcrypt]
