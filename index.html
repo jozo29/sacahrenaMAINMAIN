@@ -34,12 +34,12 @@
       --offline:#5b6474;        /* sivá — status offline */
       --danger:#f87171;         /* červená — chyby, mazanie, blokovanie */
 
-      /* Šachovnica + figúrky (mení sa v Nastaveniach) */
-      --sq-light:#ecc96b;       /* svetlé políčko — zlatá z loga */
-      --sq-dark:#2b2620;        /* tmavé políčko — tmavá z loga */
-      --sq-coord-light:#8f6f26; /* súradnice na svetlom políčku */
-      --sq-coord-dark:#dcc27f;  /* súradnice na tmavom políčku */
-      --sq-dot:rgba(30,22,8,.34);     /* bodky legálnych ťahov */
+      /* Šachovnica + figúrky (mení sa v Nastaveniach) — predvolená modro-zlatá */
+      --sq-light:#dcc283;       /* svetlé políčko — zlatá */
+      --sq-dark:#2f4e7e;        /* tmavé políčko — modrá */
+      --sq-coord-light:#2f4e7e; /* súradnice na svetlom políčku */
+      --sq-coord-dark:#dcc283;  /* súradnice na tmavom políčku */
+      --sq-dot:rgba(16,24,46,.34);    /* bodky legálnych ťahov */
       --hl-last:rgba(247,205,87,.52); /* posledný ťah */
       --hl-sel:rgba(247,205,87,.75);  /* vybrané políčko */
       --hl-pre:rgba(110,168,255,.42); /* naplánovaný ťah (premove) */
@@ -763,7 +763,13 @@
     .piece{display:block; pointer-events:none; line-height:0}
     .sq .piece{width:calc(var(--bsize)/8*0.8); height:calc(var(--bsize)/8*0.8)}
     .piece--w{color:var(--pw); filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))}
-    .piece--b{color:var(--pb); filter:drop-shadow(0 2px 2px rgba(0,0,0,.4))}
+    .piece--b{
+      color:var(--pb);
+      /* slabý biely obrys okolo čiernej figúrky — lepšie sa vidí na tmavých políčkach */
+      filter:drop-shadow(1px 0 0 rgba(255,255,255,.45)) drop-shadow(-1px 0 0 rgba(255,255,255,.45))
+             drop-shadow(0 1px 0 rgba(255,255,255,.45)) drop-shadow(0 -1px 0 rgba(255,255,255,.45))
+             drop-shadow(0 2px 2px rgba(0,0,0,.4));
+    }
     .piece svg{width:100%; height:100%; display:block}
     .sq .coord{position:absolute; font-size:calc(var(--bsize)/8*0.19); font-weight:700; opacity:.85; pointer-events:none}
     .coord--file{right:3px; bottom:1px}
@@ -851,6 +857,16 @@
     .gameover-title{font-size:27px; font-weight:800; margin-bottom:6px; letter-spacing:-.01em}
     .gameover-sub{font-size:14px; color:var(--text-muted); margin-bottom:20px}
     .gameover-btns{display:flex; gap:10px; justify-content:center; flex-wrap:wrap}
+    /* --- zmena ELO na okne konca party (zelená hore / červená dole) --- */
+    .gameover-elo{position:relative; z-index:1; display:flex; flex-direction:column; gap:6px; margin:0 0 18px}
+    .elo-row{display:flex; justify-content:space-between; align-items:center; gap:12px;
+      background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1);
+      border-radius:12px; padding:10px 16px; font-size:15px; font-weight:800}
+    .elo-row-sub{font-size:13px; font-weight:600; padding:7px 16px; opacity:.92}
+    .elo-row .elo-delta{font-variant-numeric:tabular-nums}
+    .elo-row.up .elo-delta{color:#4ade80}
+    .elo-row.down .elo-delta{color:#f87171}
+    .elo-row.flat .elo-delta{color:var(--text-muted)}
     /* --- koniec party: trofej, žiara a konfety --- */
     .gameover-card{min-width:330px; max-width:400px; position:relative; overflow:hidden; padding:28px 26px 24px; animation:goCardIn .45s cubic-bezier(.2,1.3,.4,1)}
     @keyframes goCardIn{from{transform:scale(.75); opacity:0} to{transform:scale(1); opacity:1}}
@@ -1705,6 +1721,7 @@
       <div class="go-trophy" id="go-trophy"></div>
       <div class="gameover-title" id="gameover-title"></div>
       <div class="gameover-sub" id="gameover-sub"></div>
+      <div class="gameover-elo is-hidden" id="gameover-elo"></div>
       <div class="gameover-btns">
         <button type="button" class="btn btn-ghost" id="gameover-lobby">Späť do lobby</button>
         <button type="button" class="btn btn-primary is-hidden" id="gameover-rematch">Odveta proti botovi</button>
@@ -1851,6 +1868,7 @@
   let currentGameId = null;  // aktívna partia
   let activeChatId = null;   // s kým mám otvorený chat
   let game = null;           // partia ako objekt knižnice chess.js
+  let gameInfo = null;       // údaje o partii z API (id, hráči, bot_elo, čas…)
   let myColor = "white";     // farba, ktorou hrám (white | black)
   let boardFlipped = false;  // čierny hráč má šachovnicu otočenú
   let finished = true;       // či partia už skončila
@@ -2166,7 +2184,9 @@
         location.reload();
       } else if (msg.type === "game_over") {
         // server rozhodol o konci (mat, pat, vypršaný čas, vzdanie sa…)
-        if (msg.game_id === currentGameId) endGame(msg.result, msg.reason);
+        // a rovno posiela novo prepočítané ELO — ukáže sa hneď, bez refreshu
+        if (msg.game_id === currentGameId) endGame(msg.result, msg.reason, msg);
+        else applyEloUpdate(msg);
       }
     };
     ws.onclose = () => { if (token) setTimeout(connectWS, 3000); }; // automatické znovupripojenie
@@ -3454,29 +3474,30 @@
   document.getElementById("auth-logo").innerHTML = logoSvg();
 
   /* ---------- TÉMY ŠACHOVNICE (mení sa v Nastaveniach) ----------
-     Predvolená „Logo — Zlatá“ používa farby aplikácie: zlaté svetlé políčka
-     a tmavé políčko v tvare loga. */
+     Predvolená „Modro-zlatá“: zlaté svetlé políčka a modré tmavé.
+     Prvá v zozname = predvolená. */
   const BOARD_THEMES = [
-    { id:"zlata",      label:"Logo — Zlatá", light:"#ecc96b", dark:"#2b2620", cl:"#8f6f26", cd:"#dcc27f", dot:"rgba(30,22,8,.34)" },
     { id:"modrozlata", label:"Modro-zlatá",  light:"#dcc283", dark:"#2f4e7e", cl:"#2f4e7e", cd:"#dcc283", dot:"rgba(16,24,46,.34)" },
+    { id:"zlata",      label:"Logo — Zlatá", light:"#ecc96b", dark:"#2b2620", cl:"#8f6f26", cd:"#dcc27f", dot:"rgba(30,22,8,.34)" },
     { id:"arena",      label:"ŠachArena",    light:"#a49ac8", dark:"#514878", cl:"#4e4474", cd:"#b3a8d6", dot:"rgba(16,12,34,.32)" },
     { id:"modra",      label:"Modrá",        light:"#dee3ea", dark:"#7a8ea0", cl:"#7a8ea0", cd:"#dee3ea", dot:"rgba(18,28,38,.3)" },
     { id:"zelena",     label:"Zelená",       light:"#eeeed2", dark:"#769656", cl:"#769656", cd:"#eeeed2", dot:"rgba(16,36,16,.3)" },
     { id:"drevo",      label:"Drevo",        light:"#f0d9b5", dark:"#b58863", cl:"#b58863", cd:"#f0d9b5", dot:"rgba(58,34,8,.3)" },
   ];
 
-  /* Nastavenia sa ukladajú do localStorage — predvolené: sada Alpha + zlatá šachovnica */
+  /* Nastavenia sa ukladajú do localStorage — predvolené: sada Alpha + modro-zlatá šachovnica */
   const SETTINGS_KEY = "sacharena-settings";
-  let settings = { piece:"alpha", board:"zlata", premove:true, arrows:true,
+  let settings = { piece:"alpha", board:"modrozlata", premove:true, arrows:true,
                    sound:true, master:100, sfx:80, music:true, musicVol:45 };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch (e) {}
   /* staré uložené hodnoty (z novších verzií) → vráť sa na predvolené */
   if (!PIECE_SETS[settings.piece]) settings.piece = "alpha";
-  if (!BOARD_THEMES.some((t) => t.id === settings.board)) settings.board = "zlata";
-  /* migrácia nastavení: kto mal starú predvolenú sadu (Klasická), prepne sa na Alpha */
-  if (settings.v !== 2) {
+  if (!BOARD_THEMES.some((t) => t.id === settings.board)) settings.board = "modrozlata";
+  /* migrácia nastavení v3: stará predvolená zlatá šachovnica → nová modro-zlatá */
+  if (settings.v !== 3) {
     if (settings.piece === "cburnett") settings.piece = "alpha";
-    settings.v = 2;
+    if (settings.board === "zlata") settings.board = "modrozlata";
+    settings.v = 3;
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
   }
 
@@ -3650,6 +3671,7 @@
          stiahnem sa — súper už mám */
       if (me) api("/random", "DELETE").catch(() => {});
       const g = await api("/games/" + gameId);
+      gameInfo = g;
       currentGameId = gameId;
       myColor = g.white_id === me.id ? "white" : "black";
       boardFlipped = myColor === "black";
@@ -4181,13 +4203,15 @@
   }
 
   /* --- 10g. Koniec party --- */
-  function endGame(result, reason) {
+  function endGame(result, reason, msg) {
     if (!result) return;
     finished = true;
     lastResult = result;
     lastReason = reason || null;
     clearInterval(clockTimer);
     renderStatus(); renderClocks(); renderMoves();
+    /* nové ELO (ak ho server poslal) → hneď do lobby aj na okno konca party */
+    if (msg && msg.elo != null) applyEloUpdate(msg);
     if (gameoverShown) return;
     gameoverShown = true;
 
@@ -4202,6 +4226,7 @@
     else if (reason === "insufficient") sub = "Na šachovnici nie je dosť figúr na mat.";
     else if (reason === "fifty") sub = "50 ťahov bez zámeny a ťahu pešiakom.";
     gameoverSub.textContent = sub;
+    renderGameOverElo(msg);          // ELO + koľko si ho zmenil
     gameoverRematch.classList.toggle("is-hidden", currentBotElo == null);
 
     /* trofej + žiara + konfety podľa výsledku */
@@ -4212,6 +4237,44 @@
     if (state === "win") { Sfx.win(); spawnConfetti(); }
     else if (state === "loss") Sfx.lose();
     else Sfx.draw();
+  }
+
+  /* Nové ELO z konca party — prekreslí ho hneď v lobby (bez refreshu stránky)
+     a ak je okno konca už vonku, doplní naň aj riadok so zmenou ELO. */
+  function applyEloUpdate(msg) {
+    if (!me || msg.elo == null) return;
+    me.elo = msg.elo;
+    if (msg.cat && msg.cat_elo != null) me["elo_" + msg.cat] = msg.cat_elo;
+    if (usersCache[me.id]) usersCache[me.id].elo = me.elo;
+    updateProfile();                       // ELO v ľavej karte („ELO 1234 • online“)
+    if (gameInfo && msg.game_id === gameInfo.id) { // panely hráčov na šachovnici
+      buildBars(gameInfo); renderClocks(); renderCaps();
+    }
+    loadFriends(); loadUsers();            // čerstvé ELO aj v zoznamoch
+    if (gameoverShown && msg.game_id === currentGameId) renderGameOverElo(msg);
+  }
+
+  /* Riadok so zmenou ELO na okne konca party — napr. „ELO 1245   ▲ +12“ */
+  function renderGameOverElo(msg) {
+    const box = $("gameover-elo");
+    if (!box) return;
+    if (!msg || msg.elo == null) { box.classList.add("is-hidden"); return; }
+    const catNames = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid" };
+    box.innerHTML =
+      eloRowHtml("ELO", msg.elo, msg.elo_delta, false) +
+      (msg.cat && msg.cat_elo != null
+        ? eloRowHtml(catNames[msg.cat] || msg.cat, msg.cat_elo, msg.cat_delta, true)
+        : "");
+    box.classList.remove("is-hidden");
+  }
+
+  function eloRowHtml(label, value, delta, sub) {
+    const d = Number(delta || 0);
+    const cls = d > 0 ? "up" : (d < 0 ? "down" : "flat");
+    const arrow = d > 0 ? "▲" : (d < 0 ? "▼" : "—");
+    return '<div class="elo-row ' + cls + (sub ? " elo-row-sub" : "") + '">' +
+           '<span>' + label + " " + value + "</span>" +
+           '<span class="elo-delta">' + arrow + " " + (d > 0 ? "+" : "") + d + "</span></div>";
   }
 
   /* Trofej pre koniec party — zlatá (výhra), strieborná (remíza), sivá (prehra) */
@@ -4262,7 +4325,7 @@
     reviewMode = false; reviewBar.classList.add("is-hidden");
     sqMarks.clear(); arrows = []; renderMarks();
     clearInterval(clockTimer);
-    currentGameId = null; game = null; finished = true; gameoverShown = false;
+    currentGameId = null; game = null; gameInfo = null; finished = true; gameoverShown = false;
     currentBotElo = null; lastResult = null; lastReason = null;
     showPage("hero");
   }
