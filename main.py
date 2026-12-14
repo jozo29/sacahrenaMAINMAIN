@@ -2,6 +2,7 @@ import security
 from database import Base, engine
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import text
 from routers import admin, auth, challenges, chat, friends, games, random, users
 from ws import manager
@@ -63,6 +64,13 @@ app.include_router(admin.router)
 
 @app.get("/")
 def root():
+    # Hlavná stránka — samotná hra (index.html leží vedľa main.py).
+    return FileResponse("index.html")
+
+
+@app.get("/health")
+def health():
+    # Rýchla kontrola, že server žije (tu sa teraz zobrazí ten JSON).
     return {"app": "ŠachArena API", "status": "ok", "version": "2.0.0"}
 
 
