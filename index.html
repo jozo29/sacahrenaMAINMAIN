@@ -1843,7 +1843,8 @@
      + HODNOTENIE PARTY: šípky, klik na zápis, klávesnica + tlačidlo ▶,
        ktoré prehra celú partiu ťah po ťahu so zvukmi */
 
-  const API = "http://localhost:8000";
+  const API = location.protocol.startsWith("http") ? location.origin : "http://localhost:8000";
+  const WS_URL = (location.protocol === "https:" ? "wss:" : "ws:") + "//" + (location.protocol.startsWith("http") ? location.host : "localhost:8000") + "/ws";
   let token = localStorage.getItem("token") || null;
   let me = null;             // prihlásený hráč
   let ws = null;             // WebSocket spojenie
@@ -2110,11 +2111,7 @@
   /* ---------- 4) WebSocket — online status, výzvy, ťahy, chat ---------- */
   function connectWS() {
     if (ws && ws.readyState <= 1) { ws.onclose = null; ws.close(); }
-    // NAMIESTO niečoho ako:
-// new WebSocket("ws://127.0.0.1:8000/ws")
-// použi:
-const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
-const socket = new WebSocket(`${wsProto}//${location.host}/ws`);
+    ws = new WebSocket(WS_URL + "?token=" + token);
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data);
       if (msg.type === "challenge") {
