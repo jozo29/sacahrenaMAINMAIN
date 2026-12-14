@@ -70,7 +70,6 @@ def root():
 
 @app.get("/health")
 def health():
-    # Rýchla kontrola, že server žije (tu sa teraz zobrazí ten JSON).
     return {"app": "ŠachArena API", "status": "ok", "version": "2.0.0"}
 
 
