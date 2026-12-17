@@ -15,6 +15,11 @@ from ws import manager
 
 router = APIRouter(tags=["games"])
 
+# Ponuky remízy, ktoré čakajú na odpoveď súpera: {game_id: id hráča, ktorý ponúkol}.
+# Uchovávajú sa v pamäti procesu — sú krátkodobé, takže po reštarte servera
+# jednoducho „vyprchajú“ (hráč si ich môže poslať znova).
+_draw_offers: dict[int, int] = {}
+
 
 # ============================================================
 #  BOT — python-chess + minimax (alpha-beta) podľa HĽBKU ŤAHOV
@@ -114,10 +119,9 @@ def _check_time() -> None:
 
 
 def quiesce(board: chess.Board, alpha: int, beta: int, qdepth: int = QUIESCE_MAX) -> int:
-    """Na koncu prehľadávania dohrá len zámeny — bot tak nevisí figúru
+    """Na konci prehľadávania dohrá len zámeny — bot tak nevisí figúru
     'o ťah ďalej' (typická chyba jednoduchých botov).
-    generate_legal_captures() vygeneruje iba zámeny = oveľa rýchlejšie.
-    Kontrola matu je lacná (keď nie je sach, skončí hned)."""
+    generate_legal_captures() vygeneruje iba zámeny = oveľa rýchlejšie."""
     _check_time()
     if board.is_checkmate():
         return -(100_000 - board.ply())
@@ -140,9 +144,7 @@ def quiesce(board: chess.Board, alpha: int, beta: int, qdepth: int = QUIESCE_MAX
 
 
 def search(board: chess.Board, depth: int, alpha: int, beta: int) -> int:
-    """Minimax s alfa-beta orezávaním. Vracia najlepšie skóre pre stranu na ťahu.
-    Drahá kontrola is_game_over() sa tu nevolá — namiesto nej stačí pozrieť,
-    či existuje aspoň jeden legálny ťah (žiadny = mat alebo pat → evaluate)."""
+    """Minimax s alfa-beta orezávaním. Vracia najlepšie skóre pre stranu na ťahu."""
     _check_time()
     if depth == 0:
         return quiesce(board, alpha, beta)
@@ -341,6 +343,7 @@ async def _finish_game(db: Session, game: Game, result: str, reason: str) -> dic
     hráč, ktorému práve padol WebSocket."""
     game.status = "finished"
     game.result = result
+    _draw_offers.pop(game.id, None)   # partia skončila — ponuka remízy už je zbytočná
 
     # ---- prepočet ELO (celkové + podľa časového formátu) ----
     # výsledok z pohľadu bieleho: win / loss / draw
@@ -529,7 +532,7 @@ async def play_move(
     moves = db.query(Move).filter(Move.game_id == game_id).order_by(Move.ply).all()
     board = _rebuild_board(moves)
 
-    # 1) som na ťahu? biely začína, potom sa striedá
+    # 1) som na ťahu? biely začína, potom sa strieda
     my_color = chess.WHITE if user.id == game.white_id else chess.BLACK
     if board.turn != my_color:
         raise HTTPException(status_code=400, detail="Teraz nie si na ťahu")
@@ -544,6 +547,7 @@ async def play_move(
     db.add(my_move)
     db.commit()
     db.refresh(my_move)
+    _draw_offers.pop(game_id, None)   # pozícia sa zmenila — čakajúca ponuka remízy zruší sa
 
     # 3) končil tento ťah partiu? (mat, pat, 50 ťahov…)
     over = _result_if_over(board)
@@ -590,6 +594,81 @@ async def play_move(
         your_move=schemas.MoveOut.model_validate(my_move),
         bot_move=schemas.MoveOut.model_validate(bot_move),
     )
+
+
+@router.post("/games/{game_id}/draw/offer", response_model=schemas.GameOut)
+async def offer_draw(
+    game_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Ponúknutie remízy — súperovi cez WebSocket príde otázka, ktorú môže
+    prijať (partia končí remízou) alebo odmietnuť. Funguje len v partii
+    medzi dvoma hráčmi (proti botu remízu ponúknuť nemôžeš)."""
+    game = db.get(Game, game_id)
+    if game is None or game.status != "active":
+        raise HTTPException(status_code=404, detail="Partia neexistuje alebo je ukončená")
+    if user.id not in (game.white_id, game.black_id):
+        raise HTTPException(status_code=403, detail="Nie si účastníkom tejto partie")
+    if game.bot_elo is not None:
+        raise HTTPException(status_code=400, detail="Remízu možno ponúknuť len v partii s hráčom")
+
+    opponent_id = game.black_id if user.id == game.white_id else game.white_id
+    _draw_offers[game_id] = user.id
+    await manager.notify(
+        opponent_id,
+        {"type": "draw_offer", "game_id": game_id, "by": user.username},
+    )
+    return game
+
+
+@router.post("/games/{game_id}/draw/accept", response_model=schemas.GameOut)
+async def accept_draw(
+    game_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Prijatie ponuky remízy — partia sa uzavrie dohodou, ELO sa pripočíta
+    obom hráčom (remíza = 0,5 bodu)."""
+    game = db.get(Game, game_id)
+    if game is None or game.status != "active":
+        raise HTTPException(status_code=404, detail="Partia neexistuje alebo je ukončená")
+    if user.id not in (game.white_id, game.black_id):
+        raise HTTPException(status_code=403, detail="Nie si účastníkom tejto partie")
+
+    offerer = _draw_offers.get(game_id)
+    if offerer is None or offerer == user.id:
+        raise HTTPException(status_code=400, detail="Súper ti teraz žiadnu remízu neponúka")
+
+    payloads = await _finish_game(db, game, "draw", "agreement")
+    out = schemas.GameOut.model_validate(game)
+    go = payloads.get(user.id)
+    if go:
+        out.game_over = schemas.GameOverOut(**go)
+    return out
+
+
+@router.post("/games/{game_id}/draw/decline", response_model=schemas.GameOut)
+async def decline_draw(
+    game_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Odmietnutie ponuky remízy — hra pokračuje, ponuknutý hráč sa to
+    dozvie cez WebSocket."""
+    game = db.get(Game, game_id)
+    if game is None or game.status != "active":
+        raise HTTPException(status_code=404, detail="Partia neexistuje alebo je ukončená")
+    if user.id not in (game.white_id, game.black_id):
+        raise HTTPException(status_code=403, detail="Nie si účastníkom tejto partie")
+
+    offerer = _draw_offers.get(game_id)
+    if offerer is None or offerer == user.id:
+        raise HTTPException(status_code=400, detail="Žiadna ponuka remízy sa nedá odmietnuť")
+
+    _draw_offers.pop(game_id, None)
+    await manager.notify(offerer, {"type": "draw_declined", "game_id": game_id, "by": user.username})
+    return game
 
 
 @router.post("/games/{game_id}/resign", response_model=schemas.GameOut)
