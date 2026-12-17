@@ -68,18 +68,42 @@ def my_challenges(user: User = Depends(get_current_user), db: Session = Depends(
     )
 
 
+def _active_game(db: Session, user_id: int) -> Game | None:
+    """Bežiaca (neukončená) partia hráča — čiže práve hrá."""
+    return (
+        db.query(Game)
+        .filter(
+            Game.status == "active",
+            (Game.white_id == user_id) | (Game.black_id == user_id),
+        )
+        .order_by(Game.id.desc())
+        .first()
+    )
+
+
 @router.post("/{challenge_id}/accept", response_model=schemas.GameOut)
 async def accept_challenge(
     challenge_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Prijatie výzvy — vznikne partia (vyzývateľ hrá bielym) a súper dostane game_id."""
+    """Prijatie výzvy — vznikne partia (vyzývateľ hrá bielym) a súper dostane game_id.
+    Počas bežiacej partie nie je možné výzvu prijať (ani keď hrá vyzývateľ)."""
     challenge = db.get(Challenge, challenge_id)
     if challenge is None or challenge.to_user_id != user.id:
         raise HTTPException(status_code=404, detail="Výzva neexistuje")
     if challenge.status != "pending":
         raise HTTPException(status_code=400, detail="Táto výzva už bola vyriešená")
+    if _active_game(db, user.id) is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Práve hráš inú partiu — výzvu prijmeš, až keď ju dohraš.",
+        )
+    if _active_game(db, challenge.from_user_id) is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Hráč, ktorý ťa vyzval, práve hrá inú partiu — skús to neskôr.",
+        )
 
     challenge.status = "accepted"
     game = Game(
