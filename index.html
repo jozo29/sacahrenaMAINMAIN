@@ -1308,6 +1308,66 @@
     .notif-title{font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
     .notif-sub{font-size:11.5px; color:var(--text-muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
     .notif-empty{font-size:12.5px; color:var(--text-muted); padding:6px 2px}
+
+    /* ============================================================
+       POTVRDOVACÍ DIALÓG (namiesto prehliadačových okien alert/confirm)
+       ============================================================ */
+    .confirm-card{
+      width:100%; max-width:380px;
+      background:var(--surface);
+      border:1px solid var(--border);
+      border-radius:18px;
+      padding:24px 22px 20px;
+      box-shadow:0 30px 80px rgba(0,0,0,.55);
+      animation:goCardIn .35s cubic-bezier(.2,1.2,.4,1);
+      text-align:center;
+    }
+    .confirm-title{font-size:17px; font-weight:700; line-height:1.45; margin-bottom:18px}
+    .confirm-btns{display:flex; gap:10px; justify-content:center; flex-wrap:wrap}
+
+    /* Chybový toast — namiesto alert() okna */
+    .toast--error{border:1px solid rgba(248,113,113,.5); background:#1d1518}
+    .toast--error::before{
+      content:""; position:absolute; left:0; top:0; bottom:0; width:3px;
+      border-radius:10px 0 0 10px; background:var(--danger);
+    }
+    .toast{position:relative}
+
+    /* ============================================================
+       OKNO „PRAVIDLÁ A NÁVOD“
+       ============================================================ */
+    .rules-card{
+      width:100%; max-width:720px; max-height:86vh; overflow-y:auto;
+      background:var(--surface);
+      border:1px solid var(--border);
+      border-radius:18px;
+      padding:26px 28px;
+      box-shadow:0 30px 80px rgba(0,0,0,.55);
+      animation:goCardIn .35s cubic-bezier(.2,1.2,.4,1);
+    }
+    .rules-card h2{font-size:22px; font-weight:800; letter-spacing:-.01em; margin-bottom:2px}
+    .rules-card .settings-sub{margin-bottom:6px}
+    .rules-h3{
+      display:flex; align-items:center; gap:8px;
+      font-size:14.5px; font-weight:800; color:var(--accent-strong);
+      margin:20px 0 8px; letter-spacing:.02em;
+    }
+    .rules-h3::before{
+      content:""; width:8px; height:8px; border-radius:2px;
+      background:var(--accent); flex:0 0 auto;
+    }
+    .rules-card p{font-size:13px; line-height:1.65; color:var(--text); margin:0 0 8px}
+    .rules-card p.muted{color:var(--text-muted)}
+    .rules-card ul{margin:0 0 10px; padding-left:18px}
+    .rules-card li{font-size:13px; line-height:1.6; color:var(--text); margin:3px 0}
+    .rules-card b{color:var(--accent-strong); font-weight:700}
+    .rules-table{width:100%; border-collapse:collapse; margin:2px 0 10px}
+    .rules-table td{
+      font-size:12.5px; line-height:1.5; padding:6px 10px;
+      border-bottom:1px solid var(--border); vertical-align:top;
+    }
+    .rules-table td:first-child{white-space:nowrap; color:var(--accent-strong); font-weight:600; width:130px}
+    .rules-table tr:last-child td{border-bottom:none}
   </style>
 </head>
 
@@ -1398,6 +1458,21 @@
           <span>
             <span class="mode-title">Nastavenia</span>
             <span class="mode-hint">Figúrky, farba šachovnice</span>
+          </span>
+        </button>
+      </section>
+
+      <!-- Pravidlá šachu + návod na používanie + ELO systém -->
+      <section aria-label="Pravidlá a návod">
+        <h2 class="section-title">Pomocník</h2>
+        <button type="button" class="mode-btn" id="rules-btn">
+          <span class="mode-icon" aria-hidden="true">
+            <!-- ikona: otvorená kniha -->
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          </span>
+          <span>
+            <span class="mode-title">Pravidlá a návod</span>
+            <span class="mode-hint">Pravidlá šachu, ovládanie, ELO systém</span>
           </span>
         </button>
       </section>
@@ -1608,6 +1683,7 @@
               </div>
             </div>
             <div class="game-actions">
+              <button type="button" class="btn btn-ghost is-hidden" id="btn-draw" title="Ponúknuť súperovi remízu — platí len v partii s hráčom">Remíza</button>
               <button type="button" class="btn btn-danger" id="btn-resign">Vzdať sa</button>
               <button type="button" class="btn btn-ghost" id="btn-settings">Nastavenia</button>
               <button type="button" class="btn btn-ghost" id="btn-leave">Lobby</button>
@@ -1712,7 +1788,7 @@
   <!-- ═══════════════════ POVÝŠENIE PEŠIAKA ═══════════════════ -->
   <div class="overlay is-hidden" id="promo-overlay">
     <div class="promo-card">
-      <div class="promo-title">Do akej figúry povýšiš pešiaka?</div>
+      <div class="promo-title">Na akú figúru povýšiš pešiaka?</div>
       <div class="promo-row" id="promo-row"></div>
     </div>
   </div>
@@ -1728,8 +1804,95 @@
       <div class="gameover-elo is-hidden" id="gameover-elo"></div>
       <div class="gameover-btns">
         <button type="button" class="btn btn-ghost" id="gameover-lobby">Späť do lobby</button>
-        <button type="button" class="btn btn-primary is-hidden" id="gameover-rematch">Odveta proti botovi</button>
+        <button type="button" class="btn btn-primary is-hidden" id="gameover-rematch">Odveta</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════ POTVRDENIE (namiesto prehliadačových okien) ═══════════════════ -->
+  <div class="overlay is-hidden" id="confirm-overlay">
+    <div class="confirm-card">
+      <div class="confirm-title" id="confirm-text"></div>
+      <div class="confirm-btns">
+        <button type="button" class="btn btn-ghost" id="confirm-no">Zrušiť</button>
+        <button type="button" class="btn btn-primary" id="confirm-yes">Áno</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════ PRAVIDLÁ A NÁVOD ═══════════════════ -->
+  <div class="overlay is-hidden" id="rules-overlay">
+    <div class="rules-card">
+      <div class="settings-head">
+        <div>
+          <h2>Pravidlá a návod</h2>
+          <div class="settings-sub">Pravidlá šachu, ovládanie ŠachAreny aj systém ELO — všetko na jednom mieste.</div>
+        </div>
+        <button type="button" class="settings-close" id="rules-close">Zavrieť</button>
+      </div>
+
+      <h3 class="rules-h3">Ako sa hrá na ŠachArene</h3>
+      <ul>
+        <li><b>Registrácia:</b> vyber si meno (aspoň 3 znaky) a heslo (aspoň 6 znakov). Pri ďalšej návšteve ťa stránka na tom istom zariadení prihlási sama.</li>
+        <li><b>Hrať s botom:</b> vyber si bota podľa ELO (400–2400), farbu figúr a časový formát. Ťahy bota počíta server.</li>
+        <li><b>Hrať s hráčmi:</b> otvorí zoznam všetkých hráčov — online sú hore. Klikni na <b>Vyzvať</b> pri ľubovoľnom hráčovi, aj keď nie je tvoj kamarát. Súperovi vyskočí výzva; keď ju prijme, partia sa spustí obom.</li>
+        <li><b>Hrať s randomom:</b> vhoď sa so zvoleným časom do verejného zoznamu výziev a čakaj, kým ju niekto prijme — alebo sám prijmi cudziu výzvu. Farby sa losujú náhodne.</li>
+        <li><b>Kamaráti a chat:</b> hráčovi odošleš žiadosť o priateľstvo; keď ju prijme, vidíte sa v zozname kamarátov a môžete si písať cez chat. Zvonček vľavo hore zobrazí žiadosti, výzvy a neprečítané správy.</li>
+        <li><b>Tvoje partie sú uložené:</b> po obnovení stránky sa bežiaca partia sama otvorí a po skončení si ju môžeš preklikať (hodnotenie) — aj po návrate do lobby z profilu.</li>
+      </ul>
+
+      <h3 class="rules-h3">Ovládanie partie</h3>
+      <ul>
+        <li><b>Ťah:</b> klikni na figúrku a potom na zvýraznené políčko. Povolené ťahy zobrazuje šachovnica sama.</li>
+        <li><b>Premove:</b> keď je súper na ťahu, môžeš si ťah napreduť — odohrá sa hneď, ako súper ťahne (dá sa vypnúť v Nastaveniach).</li>
+        <li><b>Šípky a značky:</b> pravým klikom označíš políčko, ťahaním pravého tlačidla nakreslíš šípku. Ľavý klik ich zmaže.</li>
+        <li><b>Prezeranie priebehu:</b> šípkami ⟪ ⟩ pod zápisom ťahov sa počas partie vrátiš k predchádzajúcim pozíciám; klik na šachovnicu alebo „Živá pozícia“ ťa vrátia do hry.</li>
+        <li><b>Povýšenie pešiaka:</b> keď pešiak dosiahne posledný rad, vyberieš si figúru (dáma, veža, strelec, jazdec).</li>
+        <li><b>Vzdanie sa a remíza:</b> tlačidlom Vzdať sa partiu ukončíš (výhra súpera). Tlačidlom Remíza ponúkneš súperovi remízu — platí len v partii s hráčom; súper ju prijme alebo odmietne.</li>
+        <li><b>Odveta:</b> po skončení partie ťa jeden klik vráti k odvete — s botom rovno, s hráčom ako nová výzva.</li>
+      </ul>
+
+      <h3 class="rules-h3">Pravidlá šachu — skrátene</h3>
+      <p>Cieľ hry je dať súperovmu kráľovi <b>mat</b> — ohroziť ho tak, že sa nemôže nijako ubrániť. Hracie pole je 8×8, biely vždy začína a ťahajú sa striedavo.</p>
+      <table class="rules-table">
+        <tr><td>Pešiak</td><td>ide o 1 políčko vpred (na začiatku aj o 2), berie uhlopriečne, na poslednom rade sa povyšuje na ľubovoľnú figúru (zvyčajne dámu).</td></tr>
+        <tr><td>Jazdec</td><td>skáče do tvaru „L“ (2+1 políčko) — môže preskočiť figúrky.</td></tr>
+        <tr><td>Strelec</td><td>sluha po uhlopriečkach ľubovoľne ďaleko.</td></tr>
+        <tr><td>Veža</td><td>sluha po riadkoch a stĺpcoch ľubovoľne ďaleko.</td></tr>
+        <tr><td>Dáma</td><td>sluha po riadkoch, stĺpcoch aj uhlopriečkach — najsilnejšia figúra.</td></tr>
+        <tr><td>Kráľ</td><td>o 1 políčko do všetkých strán; nesmie vstúpiť do úderu figúrky. Šach = kráľ je ohrozený, musí sa ubrániť. Mat = nie je nijaka obrana → koniec partie.</td></tr>
+        <tr><td>Rošáda</td><td>jednorazový ťah kráľa a veže: ak sa kráľ ani veža ešte nehýbali, nie sú v šachu a cesta je voľná, kráľ sa posunie o 2 políčka smerom k veži a veža preskočí cez neho.</td></tr>
+        <tr><td>Branie mimochodom</td><td>(en passant) pešiak, ktorý práve postúpil o 2 políčka, ti môže súper v ďalšom ťahu vziať, akoby bol postúpil len o 1.</td></tr>
+      </table>
+      <ul>
+        <li><b>Remíza</b> nastane pri pate (strana na ťahu nemá legálny ťah, ale kráľ nie je v šachu), pri dohode oboch hráčov, keď materiál nestačí na mat (napr. kráľ proti kráľovi) alebo keď 50 ťahov nikto neberie ani nepohne pešiakom.</li>
+        <li><b>Opakovanie pozície:</b> tri rovnaké pozície za sebou by tiež znamenali remízu — ŠachArena ich zatiaľ automaticky nezisťuje, v takom prípade sa dohodni na remízu.</li>
+      </ul>
+
+      <h3 class="rules-h3">Hodiny a časové formáty</h3>
+      <p>Čas sa zobrazuje pri mene každého hráča a beží len tomu, kto je na ťahu. Formát „minúty+prírastok“ znamená: napr. 3+2 = 3 minúty na partiu + 2 sekundy pribudnú po každom ťahu. Ak ti čas vyprší, prehrávaš.</p>
+      <table class="rules-table">
+        <tr><td>Bullet</td><td>do 3 minút na hráča (napr. 1+0, 2+1) — rýchle strely, rýchle rozhodnutia.</td></tr>
+        <tr><td>Blitz</td><td>3 až 9 minút (napr. 3+0, 5+0, 3+2).</td></tr>
+        <tr><td>Rýchla / klasika</td><td>10 minút a viac (napr. 10+0, 15+10, 30+0).</td></tr>
+      </table>
+
+      <h3 class="rules-h3">Ako funguje ELO</h3>
+      <p>ELO je číslo tvojej hráčskej sily. Začínaš na <b>1200</b> (kategórie bullet / blitz / rýchla na 800). Po každej partii sa ELO prepočíta — koľko pribudne či ubudne závisí od sily súpera:</p>
+      <ul>
+        <li><b>Výhra nad silnejším súperom</b> ťa posunie nahor najviac; prehra nad slabším ťa stiahne najviac.</li>
+        <li><b>Výhra nad slabším súperom</b> pridá menej — čakalo sa, že vyhráš.</li>
+        <li><b>Remíza</b> s silnejším súperom ti ELO mierne zvýši, so slabším mierne zníži.</li>
+        <li>Zmena ELO za partiu je najviac <b>±32 bodov</b> (tzv. K-faktor 32, rovnaký vzorec ako používa FIDE). V partii s botom sa počíta botovo ELO ako rating súpera.</li>
+      </ul>
+      <p class="muted">Celkové ELO vidíš pri svojom mene v ľavom paneli; ELO podľa časovej kategórie nájdeš vo svojom profile. Nové ELO sa po skončení partie ukáže hneď na obrazovke konca partie — s tým, koľko ti bodov pribudlo alebo ubudlo.</p>
+
+      <h3 class="rules-h3">Etiketa a bezpečnosť</h3>
+      <ul>
+        <li>Odchádzaš z rozohratej partie? Považuje sa to za vzdanie sa — radšej dohraj alebo sa vzdaj tlačidlom.</li>
+        <li>Vyzývať hráča, ktorý práve hrá, nemá zmysel — výzvu prijme až po skončení partie. Počas vlastnej partie nemôžeš prijímať nové výzvy.</li>
+        <li>Do mena ani do bio nevkladaj nevhodný obsah — účty spravuje admin, ktorý ich môže zablokovať alebo zmazať.</li>
+      </ul>
     </div>
   </div>
 
@@ -2192,14 +2355,25 @@
           updateBadge(msg.from_id);
         }
         refreshNotifs();
+      } else if (msg.type === "draw_offer") {
+        // súper ponúka remízu — toast s tlačidlami Prijať / Odmietnuť
+        Sfx.notify();
+        if (msg.game_id === currentGameId && !finished) drawOfferToast(msg);
+      } else if (msg.type === "draw_declined") {
+        // súper remízu odmietol — hra pokračuje
+        if (msg.game_id === currentGameId) {
+          drawPending = false;
+          updateDrawBtn();
+          toast("Súper remízu odmietol — hra pokračuje.");
+        }
       } else if (msg.type === "banned") {
-        alert("Admin ťa zablokoval — budeš odhlásený.");
+        toast("Admin ťa zablokoval — o 3 sekundy ťa odhlásime.");
         localStorage.removeItem("token");
-        location.reload();
+        setTimeout(() => location.reload(), 3000);
       } else if (msg.type === "account_deleted") {
-        alert("Tvoj účet bol zmazaný adminom.");
+        toast("Tvoj účet bol zmazaný adminom — o 3 sekundy ťa odhlásime.");
         localStorage.removeItem("token");
-        location.reload();
+        setTimeout(() => location.reload(), 3000);
       } else if (msg.type === "game_over") {
         // server rozhodol o konci (mat, pat, vypršaný čas, vzdanie sa…)
         // a rovno posiela novo prepočítané ELO — ukáže sa hneď, bez refreshu
@@ -2232,13 +2406,13 @@
     const body = el("div");
     body.appendChild(document.createTextNode(msg.from + " ťa vyzval na partiu (čas " + (msg.time_control || "10+0") + ")."));
     const actions = el("div", "toast-actions");
-    const yes = el("button", "toast-btn is-primary", "Prijímať");
+    const yes = el("button", "toast-btn is-primary", "Prijať");
     const no = el("button", "toast-btn", "Odmietnuť");
     yes.type = "button"; no.type = "button";
     if (currentGameId && !finished) {
       yes.disabled = true;
       yes.title = "Najprv dohraj bežiacu partiu";
-      body.appendChild(el("div", "toast-note", "Počas bežiacej party nemôžeš prijať novú výzvu."));
+      body.appendChild(el("div", "toast-note", "Počas bežiacej partie nemôžeš prijať novú výzvu."));
     }
     yes.addEventListener("click", () => { dismissToast(id); acceptChallenge(msg.challenge_id); });
     no.addEventListener("click", () => { dismissToast(id); declineChallenge(msg.challenge_id); });
@@ -2251,17 +2425,78 @@
     /* počas bežiacej partie výzvu prijať nejde — najprv ju dohraj alebo sa vzdaj
        (rovnakú kontrolu robí aj server, takže to obísť nepôjde) */
     if (currentGameId && !finished) {
-      alert("Práve hráš partiu — výzvu prijmeš, až keď ju dohráš alebo sa vzdáš.");
+      toast("Práve hráš partiu — výzvu prijmeš, až keď ju dohraš alebo sa vzdáš.", 6000);
       return;
     }
     try {
       const g = await api("/challenges/" + id + "/accept", "POST");
       openGame(g.id);
-    } catch (e) { alert(e.message); }
+    } catch (e) { errorToast(e.message); }
   }
 
   async function declineChallenge(id) {
     try { await api("/challenges/" + id + "/decline", "POST"); } catch (e) {}
+  }
+
+  /* ---------- 4b. Remíza v partii s hráčom ----------
+     Tlačidlo „Remíza“ pošle súperovi ponuku; jemu vyskočí toast s
+     tlačidlami Prijať / Odmietnuť. Prijatie = koniec partie (draw,
+     dôvod „dohoda“), ELO sa pripočíta obom. Kým súper neodpovie,
+     tlačidlo je vypnuté. Platí len v partii medzi dvoma hráčmi —
+     proti botu sa tlačidlo nezobrazí. */
+  let drawPending = false;   // čakám na súperovu odpoveď na moju ponuku
+
+  function updateDrawBtn() {
+    const btn = $("btn-draw");
+    if (!btn) return;
+    const online = !!(gameInfo && gameInfo.bot_elo == null && currentGameId);
+    btn.classList.toggle("is-hidden", !online);
+    btn.disabled = drawPending || finished;
+    btn.title = drawPending
+      ? "Remíza už ponúknutá — čaká sa na súperovu odpoveď"
+      : "Ponúknuť súperovi remízu — súper ju prijme alebo odmietne";
+  }
+
+  async function offerDraw() {
+    if (!currentGameId || finished || drawPending) return;
+    const ok = await appConfirm("Ponúknuť súperovi remízu?", "Ponúknuť");
+    if (!ok) return;
+    try {
+      await api("/games/" + currentGameId + "/draw/offer", "POST");
+      drawPending = true;
+      updateDrawBtn();
+      toast("Remíza ponúknutá — čaká sa na súperovu odpoveď.");
+    } catch (e) { errorToast(e.message); }
+  }
+
+  /* toast na strane súpera, ktorému prišla ponuka remízy */
+  function drawOfferToast(msg) {
+    const id = "draw-toast-" + msg.game_id;
+    if (document.getElementById(id)) return;
+    const body = el("div");
+    body.appendChild(document.createTextNode(msg.by + " ti ponúka remízu."));
+    const actions = el("div", "toast-actions");
+    const yes = el("button", "toast-btn is-primary", "Prijať remízu");
+    const no = el("button", "toast-btn", "Odmietnuť");
+    yes.type = "button"; no.type = "button";
+    yes.addEventListener("click", async () => {
+      dismissToast(id);
+      try {
+        const g = await api("/games/" + currentGameId + "/draw/accept", "POST");
+        endGame(g.result, "agreement", g.game_over || undefined);
+      } catch (e) {
+        /* partia už skončila inak (mat, čas…) → koniec doručí WebSocket */
+        if (!finished && !gameoverShown) errorToast(e.message);
+      }
+    });
+    no.addEventListener("click", async () => {
+      dismissToast(id);
+      try { await api("/games/" + currentGameId + "/draw/decline", "POST"); }
+      catch (e) { /* partia už skončila alebo ponuka vypršala — nič sa nedeje */ }
+    });
+    actions.appendChild(yes); actions.appendChild(no);
+    body.appendChild(actions);
+    showToast(body, id, 20000);
   }
 
   /* ---------- 5) Zoznamy hráčov v lobby ----------
@@ -2409,7 +2644,8 @@
 
   async function removeFriend(id) {
     const name = friendsCache[id] || usersCache[id] ? (usersCache[id] || {}).username : "hráča";
-    if (!confirm("Odstrániť " + (name || "tohto hráča") + " z kamarátov?")) return;
+    const ok = await appConfirm("Odstrániť " + (name || "toho hráča") + " z kamarátov?", "Odstrániť", true);
+    if (!ok) return;
     try {
       await api("/friends/" + id, "DELETE");
       toast("Kamarát odstránený.");
@@ -2446,7 +2682,7 @@
           ];
         } else if (u.request_received) {
           actions = [
-            { cls: "is-ok", html: ICONS.check, title: "Prijímať žiadosť o priateľstvo", fn: acceptFriend },
+            { cls: "is-ok", html: ICONS.check, title: "Prijať žiadosť o priateľstvo", fn: acceptFriend },
             { cls: "is-danger", html: ICONS.x, title: "Odmietnuť žiadosť", fn: declineFriend },
             challengeAction(openChallengeSetup),
           ];
@@ -2536,6 +2772,54 @@
     setTimeout(() => box.remove(), 320);
   }
 
+  /* Chybový toast — namiesto prehliadačového okna alert() sa chyba
+     ukáže ako upozornenie v pravom hornom rohu, ktoré samo zmizne. */
+  function errorToast(message) {
+    const box = el("div", "toast toast--error");
+    box.appendChild(document.createTextNode(message || "Vyskytla sa chyba."));
+    $("toasts").appendChild(box);
+    setTimeout(() => {
+      if (box.classList.contains("is-leaving")) return;
+      box.classList.add("is-leaving");
+      setTimeout(() => box.remove(), 320);
+    }, 6000);
+  }
+
+  /* ---------- Vlastné potvrdenie — miesto okien confirm() prehliadača ----------
+     Použitie:  if (await appConfirm("Naozaj sa vzdať?", "Vzdať sa")) { ... }
+     Vráti true (potvrdené) alebo false (zrušené). Zrušiť sa dá aj klikom
+     mimo okna alebo klávesou Escape. */
+  let confirmResolve = null;
+  const confirmOverlay = $("confirm-overlay");
+
+  function appConfirm(message, okLabel, danger) {
+    return new Promise((resolve) => {
+      $("confirm-text").textContent = message || "Naozaj?";
+      const yes = $("confirm-yes");
+      yes.textContent = okLabel || "Áno";
+      yes.className = "btn " + (danger ? "btn-danger" : "btn-primary");
+      confirmOverlay.classList.remove("is-hidden");
+      confirmResolve = resolve;
+    });
+  }
+
+  function closeConfirm(result) {
+    if (!confirmResolve) return;
+    confirmOverlay.classList.add("is-hidden");
+    const resolve = confirmResolve;
+    confirmResolve = null;
+    resolve(result);
+  }
+
+  $("confirm-yes").addEventListener("click", () => closeConfirm(true));
+  $("confirm-no").addEventListener("click", () => closeConfirm(false));
+  confirmOverlay.addEventListener("click", (e) => {
+    if (e.target === confirmOverlay) closeConfirm(false);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !confirmOverlay.classList.contains("is-hidden")) closeConfirm(false);
+  });
+
   async function refreshNotifs() {
     if (!token) return;
     try {
@@ -2559,7 +2843,7 @@
         notifRequests.appendChild(notifRow(
           r.user.username, "ELO " + r.user.elo + " • chce byť tvojím kamarátom",
           [
-            { label: "Prijímať", cls: "toast-btn is-primary", fn: () => acceptFriend(r.user.id) },
+            { label: "Prijať", cls: "toast-btn is-primary", fn: () => acceptFriend(r.user.id) },
             { label: "Odmietnuť", cls: "toast-btn", fn: () => declineFriend(r.user.id) },
           ],
           r.user.id
@@ -2580,7 +2864,7 @@
           "Čas: " + (c.time_control || "10+0") + (incoming ? "" : " • vyzývateľ hrá bielym"),
           incoming
             ? [
-                { label: "Prijímať", cls: "toast-btn is-primary", fn: () => { closeNotifs(); acceptChallenge(c.id); },
+                { label: "Prijať", cls: "toast-btn is-primary", fn: () => { closeNotifs(); acceptChallenge(c.id); },
                   disabled: inGame, note: "Najprv dohraj bežiacu partiu" },
                 { label: "Odmietnuť", cls: "toast-btn", fn: () => declineChallenge(c.id) },
               ]
@@ -2832,7 +3116,7 @@
       if (u.is_friend) {
         actions.appendChild(iconButton(u.id, ICONS.chat, "Napísať správu", (id) => openChat(id)));
       } else if (u.request_received) {
-        actions.appendChild(iconButton(u.id, ICONS.check, "Prijímať žiadosť o priateľstvo", acceptFriend, "is-ok"));
+        actions.appendChild(iconButton(u.id, ICONS.check, "Prijať žiadosť o priateľstvo", acceptFriend, "is-ok"));
         actions.appendChild(iconButton(u.id, ICONS.x, "Odmietnuť žiadosť", declineFriend, "is-danger"));
       } else if (u.request_sent) {
         actions.appendChild(iconButton(u.id, ICONS.clock, "Žiadosť už čaká na odpoveď",
@@ -2903,7 +3187,7 @@
     const others = poolEntries.filter((p) => p.user_id !== me.id);
     if (others.length === 0) {
       poolList.appendChild(el("div", "list-hint",
-        "Nikto tu čakať nemusí — vhod sa do zoznamu ako prvý a nechaj súpera nájsť teba."));
+        "Zoznam je prázdny — vhoď sa doňho ako prvý a nechaj súpera nájsť teba."));
       return;
     }
     others.forEach((p) => {
@@ -2924,9 +3208,9 @@
 
       const actions = el("span", "menu-actions");
       actions.appendChild(el("span", "tc-tag", p.time_control));
-      const accept = el("button", "mini-btn", "Prijmúť");
+      const accept = el("button", "mini-btn", "Prijať");
       accept.type = "button";
-      accept.title = "Prijmúť výzvu — farby sa vylosujú náhodne";
+      accept.title = "Prijať výzvu — farby sa vylosujú náhodne";
       accept.addEventListener("click", () => acceptRandom(p.id));
       actions.appendChild(accept);
 
@@ -2960,7 +3244,7 @@
     }
     const hint = el("div", "pool-own");
     hint.appendChild(el("span", "",
-      "Vyber časový formát a vhod sa do zoznamu — keď niekto tvoju výzvu prijme, partia sa spustí sama."));
+      "Vyber si časový formát a vhoď sa do zoznamu — keď niekto tvoju výzvu prijme, partia sa spustí sama."));
     poolMy.appendChild(hint);
     const chips = el("div", "chips");
     POOL_TCS.forEach((tc) => {
@@ -3222,7 +3506,7 @@
         toast("Výzva pre " + setupCtx.name + " odoslaná (čas " + selTc + "). Až ju prijme, rovno sa spustí partia.", 6000);
         showPage("hero");
       }
-    } catch (e) { alert(e.message); }
+    } catch (e) { errorToast(e.message); }
     setupConfirm.disabled = false;
   });
 
@@ -3251,11 +3535,11 @@
       const history = await api("/chat/" + id);
       history.forEach((m) => appendMsg(m.content, m.from_user_id === me.id, fmtTime(m.created_at)));
       if (history.length === 0) {
-        const hint = el("div", "chat-hint", "Zatiaľ žiadne správy — napíš prvú!");
+        const hint = el("div", "chat-hint", "Zatiaľ žiadne správy — napíš prvú správu!");
         chatMsgs.appendChild(hint);
       }
       chatInput.focus();
-    } catch (e) { alert(e.message); closeChat(); }
+    } catch (e) { errorToast(e.message); closeChat(); }
   }
 
   function closeChat() {
@@ -3272,7 +3556,7 @@
       appendMsg(msg.content, true, fmtTime(msg.created_at));
     } catch (e) {
       chatInput.value = content;
-      alert(e.message);
+      errorToast(e.message);
     }
   }
   chatSend.addEventListener("click", sendChat);
@@ -3332,7 +3616,7 @@
         adminTbody.appendChild(tr);
       });
       adminScreen.classList.remove("is-hidden");
-    } catch (e) { alert(e.message); }
+    } catch (e) { errorToast(e.message); }
   }
 
   adminTbody.addEventListener("click", async (e) => {
@@ -3341,13 +3625,14 @@
     const uid = Number(btn.dataset.uid);
     try {
       if (btn.dataset.act === "delete") {
-        if (!confirm("Naozaj zmazať účet #" + uid + "? Zmazané budú aj jeho partie a správy.")) return;
+        const ok = await appConfirm("Naozaj zmazať účet #" + uid + "? Zmazané budú aj jeho partie a správy.", "Zmazať", true);
+        if (!ok) return;
         await api("/admin/users/" + uid, "DELETE");
       } else {
         await api("/admin/users/" + uid + "/" + btn.dataset.act, "POST");
       }
       openAdmin(); // obnoví tabuľku
-    } catch (err) { alert(err.message); }
+    } catch (err) { errorToast(err.message); }
   });
   adminClose.addEventListener("click", () => adminScreen.classList.add("is-hidden"));
   $("admin-btn").addEventListener("click", openAdmin);
@@ -3469,11 +3754,22 @@
     if (e.key === "Escape") {
       sqMarks.clear(); arrows = []; renderMarks();      // Esc zmaže značenia
       if (!settingsOverlay.classList.contains("is-hidden")) closeSettings();
+      if (rulesOverlay && !rulesOverlay.classList.contains("is-hidden")) closeRules();
     }
   });
   $("settings-btn").addEventListener("click", openSettings);
   $("btn-settings").addEventListener("click", openSettings);
   $("settings-close").addEventListener("click", closeSettings);
+
+  /* ---------- 8c. Pravidlá a návod — tlačidlo v bočnom paneli ---------- */
+  const rulesOverlay = $("rules-overlay");
+  function openRules() { rulesOverlay.classList.remove("is-hidden"); }
+  function closeRules() { rulesOverlay.classList.add("is-hidden"); }
+  $("rules-btn").addEventListener("click", openRules);
+  $("rules-close").addEventListener("click", closeRules);
+  rulesOverlay.addEventListener("click", (e) => {
+    if (e.target === rulesOverlay) closeRules();   // klik mimo okna ho zavrie
+  });
 
   /* ---------- 9) Herné módy (tlačidlá v sidebar aj veľké na homepage) ---------- */
   document.querySelectorAll(".mode-btn[data-mode], .hero-btn").forEach((btn) => {
@@ -3531,30 +3827,30 @@
   document.getElementById("auth-logo").innerHTML = logoSvg();
 
   /* ---------- TÉMY ŠACHOVNICE (mení sa v Nastaveniach) ----------
-     Predvolená „Modro-zlatá“: zlaté svetlé políčka a modré tmavé.
+     Predvolená „ŠachArena“: fialová — svetlé levanduľové a tmavé fialové polia.
      Prvá v zozname = predvolená. */
   const BOARD_THEMES = [
+    { id:"arena",      label:"ŠachArena",    light:"#a49ac8", dark:"#514878", cl:"#4e4474", cd:"#b3a8d6", dot:"rgba(16,12,34,.32)" },
     { id:"modrozlata", label:"Modro-zlatá",  light:"#dcc283", dark:"#2f4e7e", cl:"#2f4e7e", cd:"#dcc283", dot:"rgba(16,24,46,.34)" },
     { id:"zlata",      label:"Logo — Zlatá", light:"#ecc96b", dark:"#2b2620", cl:"#8f6f26", cd:"#dcc27f", dot:"rgba(30,22,8,.34)" },
-    { id:"arena",      label:"ŠachArena",    light:"#a49ac8", dark:"#514878", cl:"#4e4474", cd:"#b3a8d6", dot:"rgba(16,12,34,.32)" },
     { id:"modra",      label:"Modrá",        light:"#dee3ea", dark:"#7a8ea0", cl:"#7a8ea0", cd:"#dee3ea", dot:"rgba(18,28,38,.3)" },
     { id:"zelena",     label:"Zelená",       light:"#eeeed2", dark:"#769656", cl:"#769656", cd:"#eeeed2", dot:"rgba(16,36,16,.3)" },
     { id:"drevo",      label:"Drevo",        light:"#f0d9b5", dark:"#b58863", cl:"#b58863", cd:"#f0d9b5", dot:"rgba(58,34,8,.3)" },
   ];
 
-  /* Nastavenia sa ukladajú do localStorage — predvolené: sada Alpha + modro-zlatá šachovnica */
+  /* Nastavenia sa ukladajú do localStorage — predvolené: sada Alpha + ŠachArena šachovnica */
   const SETTINGS_KEY = "sacharena-settings";
-  let settings = { piece:"alpha", board:"modrozlata", premove:true, arrows:true,
+  let settings = { piece:"alpha", board:"arena", premove:true, arrows:true,
                    sound:true, master:100, sfx:80, music:true, musicVol:45 };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch (e) {}
   /* staré uložené hodnoty (z novších verzií) → vráť sa na predvolené */
   if (!PIECE_SETS[settings.piece]) settings.piece = "alpha";
-  if (!BOARD_THEMES.some((t) => t.id === settings.board)) settings.board = "modrozlata";
-  /* migrácia nastavení v3: stará predvolená zlatá šachovnica → nová modro-zlatá */
-  if (settings.v !== 3) {
+  if (!BOARD_THEMES.some((t) => t.id === settings.board)) settings.board = "arena";
+  /* migrácia nastavení v4: staré predvolené šachovnice (zlatá, modro-zlatá) → ŠachArena */
+  if (settings.v !== 4) {
     if (settings.piece === "cburnett") settings.piece = "alpha";
-    if (settings.board === "zlata") settings.board = "modrozlata";
-    settings.v = 3;
+    if (settings.board === "zlata" || settings.board === "modrozlata") settings.board = "arena";
+    settings.v = 4;
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
   }
 
@@ -3747,6 +4043,8 @@
       incSec = parts[1];
       currentTC = g.time_control;
       currentBotElo = g.bot_elo != null ? g.bot_elo : null;
+      drawPending = false;
+      updateDrawBtn();    // tlačidlo Remíza vidno len v partii s hráčom
       lastResult = g.result || null;
       lastReason = null;
 
@@ -3765,7 +4063,7 @@
       renderAll();
       if (!finished) startClocks();
     } catch (e) {
-      alert(e.message);
+      errorToast(e.message);
       showPage("hero");
     }
   }
@@ -3997,7 +4295,9 @@
         setTimeout(() => applyOpponentMove(res.bot_move.uci), 150);  // malá pauza, ťah „dojazdí“ prirodzene
       }
     } catch (e) {
-      alert(e.message);
+      /* Chyba ťahu sa vypíše jemným toastom (žiadne prehliadačové okno);
+      partia sa sama zosynchronizuje so serverom. */
+      if (!finished && !gameoverShown) errorToast(e.message);
       if (currentGameId) openGame(currentGameId);  // zosynchronizuj sa so serverom
     }
   }
@@ -4075,7 +4375,7 @@
       const res = lastResult === "draw" ? "½–½" : (lastResult === "white_win" ? "1–0" : "0–1");
       const why = { checkmate: "mat", timeout: "čas", resign: "vzdanie sa",
                     stalemate: "pat", insufficient: "nedostatok figúr",
-                    fifty: "50 ťahov" }[lastReason] || "";
+                    fifty: "50 ťahov", agreement: "dohoda" }[lastReason] || "";
       movesBox.appendChild(el("div", "moves-result", res + (why ? " • " + why : "")));
     }
     movesBox.scrollTop = movesBox.scrollHeight;
@@ -4310,7 +4610,7 @@
 
     const iWin = (result === "white_win") === (myColor === "white");
     const state = result === "draw" ? "draw" : (iWin ? "win" : "loss");
-    gameoverTitle.textContent = result === "draw" ? "Remíza" : (iWin ? "Vyhrál si!" : "Prehral si");
+    gameoverTitle.textContent = result === "draw" ? "Remíza" : (iWin ? "Vyhral si!" : "Prehral si");
     let sub = "";
     if (reason === "checkmate") sub = iWin ? "Súper dostal mat." : "Dostal si mat.";
     else if (reason === "timeout") sub = iWin ? "Súperovi vypršal čas." : "Vypršal ti čas.";
@@ -4318,9 +4618,11 @@
     else if (reason === "stalemate") sub = "Pat — žiadna strana nemá legálny ťah.";
     else if (reason === "insufficient") sub = "Na šachovnici nie je dosť figúr na mat.";
     else if (reason === "fifty") sub = "50 ťahov bez zámeny a ťahu pešiakom.";
+    else if (reason === "agreement") sub = "Dohodli ste sa na remíze.";
     gameoverSub.textContent = sub;
     renderGameOverElo(msg);          // ELO + koľko si ho zmenil
-    gameoverRematch.classList.toggle("is-hidden", currentBotElo == null);
+    gameoverRematch.classList.remove("is-hidden");   /* Odveta: s botom aj s hráčom */
+    updateDrawBtn();   // po skončení partie sa tlačidlo Remíza vypne
 
     /* trofej + žiara + konfety podľa výsledku */
     goCard.classList.toggle("is-win", state === "win");
@@ -4403,12 +4705,21 @@
 
   $("btn-resign").addEventListener("click", async () => {
     if (!currentGameId || finished) return;
-    if (!confirm("Naozaj sa vzdať?")) return;
+    const ok = await appConfirm("Naozaj sa vzdať?", "Vzdať sa", true);
+    if (!ok) return;
     try {
       const g = await api("/games/" + currentGameId + "/resign", "POST");
       endGame(g.result, "resign", g.game_over || undefined);
-    } catch (e) { alert(e.message); }
+    } catch (e) {
+      /* Koniec party zvyčajne doručí WebSocket (server ohlásil koniec obom
+         hráčom skôr, než došla táto odpoveď) — v takom prípade nič nechcem
+         hlásiť, prehľad ostane čistý. Chybu ukáž len, keď hra naozaj beží. */
+      if (!finished && !gameoverShown) errorToast(e.message);
+    }
   });
+
+  /* Ponuka remízy — len v partii s hráčom (nie s botom) */
+  $("btn-draw").addEventListener("click", offerDraw);
 
   function leaveGame() {
     promoOverlay.classList.add("is-hidden");
@@ -4421,12 +4732,14 @@
     clearInterval(clockTimer);
     currentGameId = null; game = null; gameInfo = null; finished = true; gameoverShown = false;
     currentBotElo = null; lastResult = null; lastReason = null;
+    drawPending = false; updateDrawBtn();
     showPage("hero");
   }
 
   $("btn-leave").addEventListener("click", async () => {
     if (currentGameId && !finished) {
-      if (!confirm("Opustiť rozohratú partiu? Bude to vedené ako vzdanie sa.")) return;
+      const ok = await appConfirm("Opustiť rozohratú partiu? Bude to vedené ako vzdanie sa.", "Opustiť", true);
+      if (!ok) return;
       try { await api("/games/" + currentGameId + "/resign", "POST"); } catch (e) {}
     }
     leaveGame();
@@ -4434,10 +4747,32 @@
 
   $("gameover-lobby").addEventListener("click", leaveGame);
 
-  /* Odveta proti tomu istému botovi s tým istým časovým formátom */
-  $("gameover-rematch").addEventListener("click", () => {
+  /* Odveta — s botom rovno nová partia, s hráčom pošle výzvu na odvetu
+     (so súperom sa dohodneme na rovnakom časovom formáte). Keď ju prijme,
+     partia sa obom spustí sama. */
+  $("gameover-rematch").addEventListener("click", async () => {
     gameoverOverlay.classList.add("is-hidden");
-    openSetup("bot", Object.assign({}, botMeta(currentBotElo), { tc: currentTC }));
+    if (currentBotElo != null) {
+      openSetup("bot", Object.assign({}, botMeta(currentBotElo), { tc: currentTC }));
+      return;
+    }
+    /* odveta s hráčom → nová výzva s rovnakým časovým formátom */
+    if (gameInfo && me) {
+      const oppId = gameInfo.white_id === me.id ? gameInfo.black_id : gameInfo.white_id;
+      if (oppId != null) {
+        const oppName = gameInfo.white_id === me.id ? gameInfo.black_username : gameInfo.white_username;
+        try {
+          await api("/challenges/" + oppId + "?tc=" + encodeURIComponent(currentTC), "POST");
+          toast("Odveta poslaná hráčovi " + (oppName || "súper") + " (čas " + currentTC + "). Až ju prijme, partia sa spustí sama.", 7000);
+        } catch (e) {
+          /* výzva už visí → netreba chybu hlučne riešiť, všetko beží normálne */
+          toast("Odveta už čaká na prijatie — hráč " + (oppName || "súper") + " ju ešte nerozhodol.", 6000);
+        }
+        leaveGame();
+        return;
+      }
+    }
+    leaveGame();
   });
 
   /* ✕ na okne konca party → otvorí hodnotenie */
