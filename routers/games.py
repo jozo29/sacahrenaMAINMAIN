@@ -1,5 +1,6 @@
 import asyncio
 import random
+import time
 
 import chess
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,46 +34,94 @@ PIECE_VALUE = {
 }
 
 
-def _pst_bonus(piece: chess.Piece, sq: int) -> int:
-    """Malé ocenenie pozície — figúry v strede a pešiaky vpred sú cennejšie."""
-    f, r = chess.square_file(sq), chess.square_rank(sq)
-    center = 3.5 - (abs(f - 3.5) + abs(r - 3.5))  # 0 (roh) … 3.5 (stred)
-    t = piece.piece_type
-    if t == chess.PAWN:
-        adv = r if piece.color == chess.WHITE else 7 - r  # ako ďaleko pešiak postúpil
-        return int(center * 4) + adv * adv * 2
-    if t == chess.KNIGHT:
-        return int(center * 10)  # jazdec v strede je oveľa silnejší
-    if t == chess.BISHOP:
-        return int(center * 4)
-    if t == chess.ROOK:
-        return int(center * 2)
-    return 0  # kráľovná aj kráľ
+def _build_pst() -> dict[int, list[int]]:
+    """Predpočíta tabuľku ocenenia pozície (piece-square table) pre každý
+    typ figúrky — 64 hodnôt z pohľadu BIELEHO. Pri vyhodnocovaní sa potom
+    len číta z tabuľky (žiadne počítanie) → výrazne rýchlejšie vyhodnotenie.
+    Hodnoty sú rovnaké ako kedysi v _pst_bonus: stred = dobré, pešiak vpred = dobré."""
+    pst: dict[int, list[int]] = {}
+    for t in (chess.PAWN, chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN):
+        table = [0] * 64
+        for sq in range(64):
+            f, r = chess.square_file(sq), chess.square_rank(sq)
+            center = 3.5 - (abs(f - 3.5) + abs(r - 3.5))
+            if t == chess.PAWN:
+                adv = r  # ako ďaleko biely pešiak postúpil
+                table[sq] = int(center * 4) + adv * adv * 2
+            elif t == chess.KNIGHT:
+                table[sq] = int(center * 10)
+            elif t == chess.BISHOP:
+                table[sq] = int(center * 4)
+            elif t == chess.ROOK:
+                table[sq] = int(center * 2)
+        pst[t] = table
+    return pst
+
+
+PST = _build_pst()
+
+
+def _material(board: chess.Board) -> int:
+    """Rýchle skóre z materiálu + tabuľky pozícii (žiadne kontroly matu/patu —
+    na to slúži evaluate, ktorý sa volá len vo výnimočných situáciách)."""
+    score = 0
+    for t in (chess.PAWN, chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN):
+        pst = PST[t]
+        base = PIECE_VALUE[t]
+        for sq in chess.scan_reversed(board.pieces_mask(t, chess.WHITE)):
+            score += base + pst[sq]
+        for sq in chess.scan_reversed(board.pieces_mask(t, chess.BLACK)):
+            score -= base + pst[sq ^ 56]   # zrkadlovo pre čiernu
+    return score if board.turn == chess.WHITE else -score
 
 
 def evaluate(board: chess.Board) -> int:
     """Skóre pozície z pohľadu strany, ktorá je PRÁVE NA ŤAHU (negamax).
-    Prechádza figúrky cez bitboardy — výrazne rýchlejšie ako piece_map()."""
+    Volá sa LEN na koncových pozíciách (bez legálneho ťahu) — preto si môže
+    dovoliť drahé kontroly matu a patu."""
     if board.is_checkmate():
         return -(100_000 - board.ply())  # mat = strata; čím skôr, tým horšie
     if board.is_stalemate() or board.is_insufficient_material():
         return 0  # pat a nemý materiál = remíza
-    score = 0
-    for sq in chess.scan_reversed(board.occupied):  # všetky obsadené políčka
-        piece = board.piece_at(sq)
-        v = PIECE_VALUE[piece.piece_type] + _pst_bonus(piece, sq)
-        score += v if piece.color == chess.WHITE else -v
-    return score if board.turn == chess.WHITE else -score
+    return _material(board)
 
 
 QUIESCE_MAX = 4  # po zámenách dohrávame najviac 4 hĺbky — inak by to počítalo veľmi dlho
 
+ROOT_MARGIN = 60  # o koľko bodov horšie ťahy sa na koreni orezávajú (nemôžu vyhrať)
+
+
+# ============================================================
+#  ČASOVÝ LIMIT BOTA — silný bot nikdy nepremýšľa donekonečna.
+#  Aby ťahy proti silným botom netrvali dlho, počas prehľadávania
+#  počítame uzly a každých 2048 skontrolujeme, či nebežíme nad rozpočet.
+# ============================================================
+
+class _BotTimeout(Exception):
+    """Vnútorný signál — botovi vypršal čas na premýšľanie."""
+
+
+_nodes = {"count": 0, "deadline": 0.0}
+
+
+def _check_time() -> None:
+    _nodes["count"] += 1
+    if _nodes["count"] < 2048:
+        return
+    _nodes["count"] = 0
+    if time.monotonic() > _nodes["deadline"]:
+        raise _BotTimeout()
+
 
 def quiesce(board: chess.Board, alpha: int, beta: int, qdepth: int = QUIESCE_MAX) -> int:
-    """Na konci prehľadávania dohrá len zámeny — bot tak nevisí figúru
+    """Na koncu prehľadávania dohrá len zámeny — bot tak nevisí figúru
     'o ťah ďalej' (typická chyba jednoduchých botov).
-    generate_legal_captures() vygeneruje iba zámeny = oveľa rýchlejšie."""
-    stand = evaluate(board)
+    generate_legal_captures() vygeneruje iba zámeny = oveľa rýchlejšie.
+    Kontrola matu je lacná (keď nie je sach, skončí hned)."""
+    _check_time()
+    if board.is_checkmate():
+        return -(100_000 - board.ply())
+    stand = _material(board)
     if stand >= beta:
         return beta
     if stand > alpha:
@@ -91,15 +140,22 @@ def quiesce(board: chess.Board, alpha: int, beta: int, qdepth: int = QUIESCE_MAX
 
 
 def search(board: chess.Board, depth: int, alpha: int, beta: int) -> int:
-    """Minimax s alfa-beta orezávaním. Vracia najlepšie skóre pre stranu na ťahu."""
-    if depth == 0 or board.is_game_over():
+    """Minimax s alfa-beta orezávaním. Vracia najlepšie skóre pre stranu na ťahu.
+    Drahá kontrola is_game_over() sa tu nevolá — namiesto nej stačí pozrieť,
+    či existuje aspoň jeden legálny ťah (žiadny = mat alebo pat → evaluate)."""
+    _check_time()
+    if depth == 0:
         return quiesce(board, alpha, beta)
-    # zámeny prehľadávame prvé → alfa-beta oreže viac vetiev = rýchlejšie
-    # (triedime len v hlbších úrovniach; pri listoch to nestojí za to)
+    # zámeny prehľadávame prvé → alfa-beta oreže viac vetiev = rýchlejšie.
+    # Delenie na zámeny/ostatné cez masky je rýchlejšie než is_capture() po ťahu.
     if depth >= 2:
-        moves = sorted(board.legal_moves, key=lambda m: not board.is_capture(m))
+        occ_opp = board.occupied_co[not board.turn]
+        moves = list(board.generate_legal_moves(chess.BB_ALL, occ_opp))
+        moves += [m for m in board.generate_legal_moves(chess.BB_ALL, ~occ_opp & chess.BB_ALL)]
     else:
-        moves = board.legal_moves
+        moves = list(board.legal_moves)
+    if not moves:
+        return evaluate(board)  # žiadny legálny ťah → mat alebo pat
     best = -(10 ** 9)
     for m in moves:
         board.push(m)
@@ -128,8 +184,56 @@ def bot_settings(elo: int) -> tuple[int, int, int]:
     return 3, 0, 0
 
 
+def bot_budget(elo: int) -> float:
+    """Maximálny čas na jeden ťah (sekundy) — tvrdý strop, bot nikdy
+    nenesie dlho. Silné boti sa pokúšajú o hĺbku 3; keď ju nestihnú,
+    hladko padnú na hĺbku 2 (výsledok z predchádzajúceho prehlbovenia),
+    takže ťah nikdy nečaká dlho než ho server pošle."""
+    if elo <= 800:
+        return 0.5
+    if elo <= 1600:
+        return 0.7
+    if elo <= 2000:
+        return 0.9
+    return 1.0
+
+
+def _root_search(board: chess.Board, depth: int, order: list[str]) -> list[tuple[int, str]]:
+    """Ohodnotí koreňové ťahy na danej hĺbke.
+
+    Rýchly trik: ťahy, ktoré sú zjavne horšie (o viac než ROOT_MARGIN
+    bodov) než doterajší najlepší, sa vyhodnotia len s orezaným oknom —
+    alfa-beta ich vyradí lacno a hlbšie vetvy vôbec nepoíta. Ťahy, ktoré
+    sú „blízko vrchu“, dostanú presné skóre (plné okno), takže výber
+    z podobne dobrých ťahov naďalej funguje presne.
+    (Pôvodná verzia počítala každý ťah plným oknom = oveľa pomalšie.)"""
+    scored: list[tuple[int, str]] = []
+    alpha = -(10 ** 9)          # doterajšie najlepšie skóre na koreni
+    for uci in order:
+        m = chess.Move.from_uci(uci)
+        board.push(m)
+        if alpha == -(10 ** 9):
+            # prvý ťah plným oknom (ešte nieto čím orezávať)
+            score = -search(board, depth - 1, -(10 ** 9), 10 ** 9)
+        else:
+            # okno (alpha - ROOT_MARGIN, +nekonečno): buď presné skóre,
+            # alebo dôkaz, že ťah je horší o viac než ROOT_MARGIN
+            score = -search(board, depth - 1, -(10 ** 9), -(alpha - ROOT_MARGIN))
+        board.pop()
+        scored.append((score, uci))
+        if score > alpha:
+            alpha = score
+    scored.sort(key=lambda p: -p[0])
+    return scored
+
+
 def bot_choose_move(board: chess.Board, elo: int) -> str | None:
-    """Vyberie botov ťah. Vráti ho v UCI formáte (napr. 'e2e4', 'e7e8q')."""
+    """Vyberie botov ťah. Vráti ho v UCI formáte (napr. 'e2e4', 'e7e8q').
+
+    Premýšľa iteratívnym prehĺbením: najprv rýchla hĺbka 1 (výsledok má
+    hneď), a pokiaľ zostáva čas, prepočíta hlbšie — poradie ťahov z
+    predchádzajúcej hĺbky výrazne urýchli alfa-beta orezy. Čas je stroho
+    obmedzený (bot_budget), takže ťah nikdy trvá dlho."""
     legal = list(board.legal_moves)
     if not legal:
         return None
@@ -139,17 +243,40 @@ def bot_choose_move(board: chess.Board, elo: int) -> str | None:
     if random.randint(1, 100) <= blunder_pct:
         return random.choice(legal).uci()
 
-    scored: list[tuple[int, str]] = []
-    for m in legal:
-        board.push(m)
-        score = -search(board, depth - 1, -(10 ** 9), 10 ** 9)
-        board.pop()
-        score += random.randint(-noise, noise)  # šum = variabilita ťahov
-        scored.append((score, m.uci()))
+    fen = board.fen()          # záloha — čas môže vypršať aj uprostred rekurzie
+    deadline = time.monotonic() + bot_budget(elo)
+    _nodes["count"] = 0
+    _nodes["deadline"] = deadline
 
-    scored.sort(key=lambda p: p[0], reverse=True)
-    best = scored[0][0]
-    top = [uci for s, uci in scored if s >= best - 15]  # vyberaj z podobne dobrých
+    order = [m.uci() for m in legal]
+    best: list[tuple[int, str]] | None = None
+    for d in range(1, depth + 1):
+        try:
+            scored = _root_search(board, d, order)
+        except _BotTimeout:
+            break                       # čas vypršal → použije predchádzajúcu hĺbku
+        best = scored
+        order = [uci for _, uci in scored]  # najlepší prvý → rýchlejšie orezy
+        if time.monotonic() >= deadline - 0.05:
+            break
+
+    if best is None:
+        # extrémne zahustená pozícia a ani hĺbka 1 nestihla → rýchly odhad
+        greedy = []
+        for m in legal:
+            board.push(m)
+            greedy.append((-evaluate(board), m.uci()))
+            board.pop()
+        greedy.sort(key=lambda p: -p[0])
+        best = greedy
+
+    board.set_fen(fen)         # vždy obnov pôvodnú pozíciu (istota)
+
+    if noise:
+        best = [(s + random.randint(-noise, noise), uci) for s, uci in best]
+        best.sort(key=lambda p: -p[0])
+    top_score = best[0][0]
+    top = [uci for s, uci in best if s >= top_score - 15]  # vyberaj z podobne dobrých
     return random.choice(top)
 
 
@@ -204,8 +331,14 @@ def _rate_player(db: Session, player_id: int, opponent_rating: int, result: str,
         player.elo_rapid = _elo_update(player.elo_rapid, opponent_rating, score)
 
 
-async def _finish_game(db: Session, game: Game, result: str, reason: str) -> None:
-    """Ukončí partiu, uloží výsledok, prepočíta ELO a pošle ho obom hráčom."""
+async def _finish_game(db: Session, game: Game, result: str, reason: str) -> dict[int, dict]:
+    """Ukončí partiu, uloží výsledok, prepočíta ELO a pošle ho obom hráčom.
+    Každý hráč dostane svoje nové ELO aj s rozdielom (delta), aby ho
+    frontend ukázal hneď — v lobby aj na okne konca party — bez refreshu.
+
+    Vráti slovník {user_id: payload} — tie isté dáta sa vložia aj do HTTP
+    odpovede (ťah / vzdanie sa / čas), takže sa koniec party dozvie aj
+    hráč, ktorému práve padol WebSocket."""
     game.status = "finished"
     game.result = result
 
@@ -213,14 +346,34 @@ async def _finish_game(db: Session, game: Game, result: str, reason: str) -> Non
     # výsledok z pohľadu bieleho: win / loss / draw
     white_outcome = {"white_win": "win", "black_win": "loss", "draw": "draw"}[result]
 
+    # hráči, ktorých sa koniec party týka (pri botovi len človek)
+    involved: list[User] = []
+    if game.bot_elo is not None:
+        human_id = game.white_id or game.black_id
+        if human_id is not None:
+            u = db.get(User, human_id)
+            if u is not None:
+                involved.append(u)
+    else:
+        for uid in (game.white_id, game.black_id):
+            if uid is not None:
+                u = db.get(User, uid)
+                if u is not None:
+                    involved.append(u)
+
+    # ELO pred prepočtom — z neho rátame rozdiel (delta) pre frontend
+    before = {u.id: {"elo": u.elo, "bullet": u.elo_bullet,
+                     "blitz": u.elo_blitz, "rapid": u.elo_rapid}
+              for u in involved}
+
     if game.bot_elo is not None:
         # partia s botom: ráta sa len hráč (bot nemá účet), súperovo ELO = ELO bota
-        human_id = game.white_id or game.black_id
         human_outcome = white_outcome if game.white_id is not None else (
             {"win": "loss", "loss": "win", "draw": "draw"}[white_outcome]
         )
-        if human_id is not None:
-            _rate_player(db, human_id, game.bot_elo, human_outcome, game.time_control)
+        if game.white_id is not None or game.black_id is not None:
+            _rate_player(db, game.white_id or game.black_id, game.bot_elo,
+                         human_outcome, game.time_control)
     else:
         # partia medzi hráčmi — ELO sa mení obom podľa ich aktuálnych hodnôt
         white_user = db.get(User, game.white_id) if game.white_id else None
@@ -235,17 +388,46 @@ async def _finish_game(db: Session, game: Game, result: str, reason: str) -> Non
 
     db.commit()
     db.refresh(game)
-    for uid in (game.white_id, game.black_id):
-        if uid is not None:
-            await manager.notify(
-                uid,
-                {"type": "game_over", "game_id": game.id, "reason": reason, "result": result},
-            )
+
+    # každému hráčovi osobne: jeho nové ELO + rozdiel (celkové aj podľa formátu)
+    cat = tc_category(game.time_control)
+    payloads: dict[int, dict] = {}
+    for u in involved:
+        db.refresh(u)
+        b = before[u.id]
+        payload = {
+            "type": "game_over",
+            "game_id": game.id,
+            "reason": reason,
+            "result": result,
+            "elo": u.elo,
+            "elo_delta": u.elo - b["elo"],
+            "cat": cat,
+            "cat_elo": getattr(u, "elo_" + cat),
+            "cat_delta": getattr(u, "elo_" + cat) - b[cat],
+        }
+        payloads[u.id] = payload
+        await manager.notify(u.id, payload)
+    return payloads
 
 
 # ============================================================
 #  ENDPOINTY
 # ============================================================
+
+def _user_active_game(db: Session, user_id: int) -> Game | None:
+    """Bežiaca (neukončená) partia hráča — kvôli kontrole, že hráč
+    neštartuje/prijme ďalšiu partiu, kým jednu hrá."""
+    return (
+        db.query(Game)
+        .filter(
+            Game.status == "active",
+            (Game.white_id == user_id) | (Game.black_id == user_id),
+        )
+        .order_by(Game.id.desc())
+        .first()
+    )
+
 
 @router.post("/bot/{elo}", response_model=schemas.GameOut, status_code=201)
 async def create_bot_game(
@@ -261,6 +443,11 @@ async def create_bot_game(
     schemas.validate_tc(tc)
     if not 400 <= elo <= 2800:
         raise HTTPException(status_code=400, detail="ELO musí byť medzi 400 a 2800")
+    if _user_active_game(db, user.id) is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Už hráš jednu partiu — najprv ju dohraj alebo sa vzdaj.",
+        )
     if color == "random":
         color = random.choice(["white", "black"])
 
@@ -278,6 +465,17 @@ async def create_bot_game(
             db.add(Move(game_id=game.id, player_id=None, ply=1, uci=first))
             db.commit()
     return game
+
+
+@router.get("/games/active", response_model=schemas.GameOut | None)
+def my_active_game(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Bežiaca partia prihláseného hráča. Frontend ju volá po pripojení
+    WebSocketu a každých pár sekúnd — keď prijatá výzva/refresh/výpadok
+    spojenia prebehol "mimo okna", šachovnica sa sama otvorí."""
+    return _user_active_game(db, user.id)
 
 
 @router.get("/games/{game_id}", response_model=schemas.GameDetailOut)
@@ -331,7 +529,7 @@ async def play_move(
     moves = db.query(Move).filter(Move.game_id == game_id).order_by(Move.ply).all()
     board = _rebuild_board(moves)
 
-    # 1) som na ťahu? biely začína, potom sa strieda
+    # 1) som na ťahu? biely začína, potom sa striedá
     my_color = chess.WHITE if user.id == game.white_id else chess.BLACK
     if board.turn != my_color:
         raise HTTPException(status_code=400, detail="Teraz nie si na ťahu")
@@ -350,8 +548,12 @@ async def play_move(
     # 3) končil tento ťah partiu? (mat, pat, 50 ťahov…)
     over = _result_if_over(board)
     if over:
-        await _finish_game(db, game, over[0], over[1])
-        return schemas.MoveResultOut(your_move=schemas.MoveOut.model_validate(my_move))
+        payloads = await _finish_game(db, game, over[0], over[1])
+        go = payloads.get(user.id)
+        return schemas.MoveResultOut(
+            your_move=schemas.MoveOut.model_validate(my_move),
+            game_over=schemas.GameOverOut(**go) if go else None,
+        )
 
     # ---- partia s kamarátom → ťah v reálnom čase cez WebSocket ----
     if game.bot_elo is None:
@@ -376,7 +578,13 @@ async def play_move(
 
     over = _result_if_over(board)
     if over:
-        await _finish_game(db, game, over[0], over[1])
+        payloads = await _finish_game(db, game, over[0], over[1])
+        go = payloads.get(user.id)
+        return schemas.MoveResultOut(
+            your_move=schemas.MoveOut.model_validate(my_move),
+            bot_move=schemas.MoveOut.model_validate(bot_move),
+            game_over=schemas.GameOverOut(**go) if go else None,
+        )
 
     return schemas.MoveResultOut(
         your_move=schemas.MoveOut.model_validate(my_move),
@@ -398,8 +606,12 @@ async def resign_game(
         raise HTTPException(status_code=403, detail="Nie si účastníkom tejto partie")
 
     result = "black_win" if user.id == game.white_id else "white_win"
-    await _finish_game(db, game, result, "resign")
-    return game
+    payloads = await _finish_game(db, game, result, "resign")
+    out = schemas.GameOut.model_validate(game)
+    go = payloads.get(user.id)
+    if go:
+        out.game_over = schemas.GameOverOut(**go)
+    return out
 
 
 @router.post("/games/{game_id}/timeout", response_model=schemas.GameOut)
@@ -428,6 +640,10 @@ async def flag_timeout(
     else:
         result = "black_win" if loser_id == game.white_id else "white_win"
 
-    await _finish_game(db, game, result, "timeout")
+    payloads = await _finish_game(db, game, result, "timeout")
     db.refresh(game)
-    return game
+    out = schemas.GameOut.model_validate(game)
+    go = payloads.get(user.id)
+    if go:
+        out.game_over = schemas.GameOverOut(**go)
+    return out
